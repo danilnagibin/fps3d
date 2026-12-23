@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>3D FPS</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud { position: fixed; top: 15px; left: 15px; color: #0f0; font-size: 20px; font-weight: bold; text-shadow: 1px 1px 2px #000; pointer-events: none; }
+    #fireBtn { position: fixed; bottom: 30px; right: 30px; width: 85px; height: 85px; border-radius: 50%; background: rgba(255,40,40,0.8); border: 3px solid #fff; color: #fff; font-weight: bold; font-size: 16px; }
+    #joyBase { position: fixed; bottom: 35px; left: 35px; width: 100px; height: 100px; border-radius: 50%; background: rgba(255,255,255,0.2); border: 2px solid rgba(255,255,255,0.5); pointer-events: none; }
+    #joyStick { position: absolute; top: 30px; left: 30px; width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,0.7); }
+  </style>
+</head>
+<body>
+  <div id="hud">СЧЁТ: <span id="score">0</span></div>
+  <canvas id="c"></canvas>
+  <div id="joyBase"><div id="joyStick"></div></div>
+  <button id="fireBtn">ОГОНЬ</button>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const mapStr = [
+      "1111111111",
+      "1000000001",
+      "1011001101",
+      "1010000101",
+      "1000000001",
+      "1000000001",
+      "1010000101",
+      "1011001101",
+      "1000000001",
+      "1111111111"
+    ];
+    const map = mapStr.map(row => row.split('').map(Number));
+
+    let px = 4.5, py = 4.5, pa = 0;
+    let score = 0, shootAnim = 0;
+    let enemies = [
+      {x: 2.5, y: 2.5, alive: true},
+      {x: 7.5, y: 2.5, alive: true},
+      {x: 7.5, y: 7.5, alive: true},
+      {x: 2.5, y: 7.5, alive: true}
+    ];
+
+    let moveId = null, lookId = null, startX = 0, startY = 0, moveX = 0, moveY = 0, lastLookX = 0;
+    const joy = document.getElementById('joyStick');
+
+    window.addEventListener('touchstart', e => {
+      for (let t of e.changedTouches) {
+        if (t.target.id === 'fireBtn') continue;
+        if (t.clientX < canvas.width / 2 && moveId === null) {
+          moveId = t.identifier; startX = t.clientX; startY = t.clientY;
+        } else if (t.clientX >= canvas.width / 2 && lookId === null) {
+          lookId = t.identifier; lastLookX = t.clientX;
+        }
+      }
+    });
+
+    window.addEventListener('touchmove', e => {
+      for (let t of e.changedTouches) {
+        if (t.identifier === moveId) {
+          let dx = Math.max(-35, Math.min(35, t.clientX - startX));
+          let dy = Math.max(-35, Math.min(35, t.clientY - startY));
+          joy.style.transform = `translate(${dx}px, ${dy}px)`;
+          moveX = dx / 35; moveY = dy / 35;
+        } else if (t.identifier === lookId) {
+          pa += (t.clientX - lastLookX) * 0.007;
+          lastLookX = t.clientX;
+        }
+      }
+    });
+
+    window.addEventListener('touchend', e => {
+      for (let t of e.changedTouches) {
+        if (t.identifier === moveId) { moveId = null; moveX = 0; moveY = 0; joy.style.transform = 'translate(0,0)'; }
+        if (t.identifier === lookId) lookId = null;
+      }
+    });
+
+    document.getElementById('fireBtn').addEventListener('touchstart', e => {
+      e.preventDefault();
+      shootAnim = 8;
+      enemies.forEach(en => {
+        if (!en.alive) return;
+        let dx = en.x - px, dy = en.y - py;
+        let dist = Math.hypot(dx, dy);
+        let angle = Math.atan2(dy, dx) - pa;
+        while (angle > Math.PI) angle -= 2 * Math.PI;
+        while (angle < -Math.PI) angle += 2 * Math.PI;
+        if (Math.abs(angle) < 0.25 && dist < 8) {
+          en.alive = false;
+          score += 10;
+          document.getElementById('score').textContent = score;
+          setTimeout(() => {
+            en.x = 1.5 + Math.random() * 7;
+            en.y = 1.5 + Math.random() * 7;
+            en.alive = true;
+          }, 1500);
+        }
+      });
+    });
+
+    function loop() {
+      let nx = px + (Math.cos(pa) * -moveY - Math.sin(pa) * moveX) * 0.06;
+      let ny = py + (Math.sin(pa) * -moveY + Math.cos(pa) * moveX) * 0.06;
+      if (map[Math.floor(py)][Math.floor(nx)] === 0) px = nx;
+      if (map[Math.floor(ny)][Math.floor(px)] === 0) py = ny;
+
+      ctx.fillStyle = '#1e272e'; ctx.fillRect(0, 0, canvas.width, canvas.height / 2);
+      ctx.fillStyle = '#2f3640'; ctx.fillRect(0, canvas.height / 2, canvas.width, canvas.height / 2);
+
+      const rays = 120;
+      const fov = Math.PI / 3;
+      const w = canvas.width / rays;
+      let zBuffer = [];
+
+      for (let i = 0; i < rays; i++) {
+        let ra = pa - fov / 2 + (i / rays) * fov;
+        let dist = 0, hit = false;
+        let rx = Math.cos(ra), ry = Math.sin(ra);
+        while (!hit && dist < 12) {
+          dist += 0.05;
+          let tx = Math.floor(px + rx * dist);
+          let ty = Math.floor(py + ry * dist);
+          if (tx < 0 || tx >= 10 || ty < 0 || ty >= 10 || map[ty][tx] === 1) hit = true;
+        }
+        let perpDist = dist * Math.cos(ra - pa);
+        zBuffer[i] = perpDist;
+        let h = canvas.height / perpDist;
+        let shade = Math.max(40, 220 - perpDist * 20);
+        ctx.fillStyle = `rgb(0, ${shade}, ${shade * 0.6})`;
+        ctx.fillRect(i * w, (canvas.height - h) / 2, w + 1, h);
+      }
+
+      enemies.forEach(en => {
+        if (!en.alive) return;
+        let dx = en.x - px, dy = en.y - py;
+        let dist = Math.hypot(dx, dy);
+        if (dist > 0.6) { en.x -= (dx / dist) * 0.015; en.y -= (dy / dist) * 0.015; }
+        let angle = Math.atan2(dy, dx) - pa;
+        while (angle > Math.PI) angle -= 2 * Math.PI;
+        while (angle < -Math.PI) angle += 2 * Math.PI;
+        if (Math.abs(angle) < fov / 1.5) {
+          let sx = (0.5 + angle / fov) * canvas.width;
+          let size = (canvas.height / dist) * 0.7;
+          let rayIdx = Math.floor((sx / canvas.width) * rays);
+          if (rayIdx >= 0 && rayIdx < rays && dist < zBuffer[rayIdx]) {
+            ctx.fillStyle = '#ff3f34';
+            ctx.fillRect(sx - size / 2, (canvas.height - size) / 2, size, size);
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(sx - size / 4, (canvas.height - size) / 2 + size * 0.2, size * 0.15, size * 0.15);
+            ctx.fillRect(sx + size / 10, (canvas.height - size) / 2 + size * 0.2, size * 0.15, size * 0.15);
+          }
+        }
+      });
+
+      let gunY = canvas.height - 110 + (shootAnim > 0 ? 15 : 0);
+      if (shootAnim > 0) {
+        ctx.fillStyle = '#ffdd59';
+        ctx.beginPath(); ctx.arc(canvas.width / 2, gunY - 10, 35, 0, Math.PI * 2); ctx.fill();
+        shootAnim--;
+      }
+      ctx.fillStyle = '#57606f';
+      ctx.fillRect(canvas.width / 2 - 20, gunY, 40, 120);
+      ctx.fillStyle = '#2f3542';
+      ctx.fillRect(canvas.width / 2 - 12, gunY - 15, 24, 30);
+
+      ctx.strokeStyle = '#0f0'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(canvas.width / 2, canvas.height / 2, 10, 0, Math.PI * 2); ctx.stroke();
+
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
